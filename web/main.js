@@ -28,14 +28,92 @@ function flyToCamera({ lon, lat, height, heading = 0, pitch = -40, roll = 0 }) {
   });
 }
 
+function dedupePositions(positions) {
+  if (!Array.isArray(positions) || positions.length === 0) return [];
+  const cleaned = [positions[0]];
+  for (let i = 1; i < positions.length; i++) {
+    const prev = cleaned[cleaned.length - 1];
+    const curr = positions[i];
+    if (!Cesium.Cartesian3.equalsEpsilon(prev, curr, Cesium.Math.EPSILON9)) {
+      cleaned.push(curr);
+    }
+  }
+  if (
+    cleaned.length > 1 &&
+    Cesium.Cartesian3.equalsEpsilon(cleaned[0], cleaned[cleaned.length - 1], Cesium.Math.EPSILON9)
+  ) {
+    cleaned.pop();
+  }
+  return cleaned;
+}
+
+function cleanPolygonHierarchy(hierarchy) {
+  if (!hierarchy) return null;
+  const positions = dedupePositions(hierarchy.positions);
+  if (positions.length < 3) return null;
+
+  const holes = Array.isArray(hierarchy.holes)
+    ? hierarchy.holes.map(cleanPolygonHierarchy).filter(Boolean)
+    : [];
+
+  return new Cesium.PolygonHierarchy(positions, holes);
+}
+
+async function loadExtrudedBuildingsGeoJson(url = "./data/buildings_test.geojson") {
+  const dataSource = await Cesium.GeoJsonDataSource.load(url, {
+    clampToGround: false
+  });
+
+  const validEntities = [];
+
+  for (const entity of dataSource.entities.values) {
+    if (!entity.polygon) continue;
+
+    try {
+      const currentHierarchy = entity.polygon.hierarchy?.getValue(Cesium.JulianDate.now());
+      const cleanedHierarchy = cleanPolygonHierarchy(currentHierarchy);
+      if (!cleanedHierarchy) continue;
+
+      // Replace "bldg_height" if your GeoJSON property uses a different field name
+      const rawHeight = entity.properties?.bldg_height?.getValue();
+      const heightMeters = Number(rawHeight);
+      const validHeight = Number.isFinite(heightMeters) && heightMeters > 0 ? heightMeters : 5;
+
+      entity.polygon.hierarchy = cleanedHierarchy;
+      entity.polygon.height = 0;
+      entity.polygon.extrudedHeight = validHeight;
+      entity.polygon.outline = false;
+      entity.polygon.material = Cesium.Color.LIGHTSLATEGRAY;
+      validEntities.push(entity);
+    } catch (err) {
+      console.warn("Skipping malformed building geometry:", entity.id, err);
+    }
+  }
+
+  const validSet = new Set(validEntities);
+  for (const entity of [...dataSource.entities.values]) {
+    if (!validSet.has(entity)) {
+      dataSource.entities.remove(entity);
+    }
+  }
+
+  await viewer.dataSources.add(dataSource);
+  return dataSource;
+}
+
 flyToCamera(TWIN_CONFIG.initialCamera);
 
+// Load 3D Tiles if configured; otherwise fall back to local GeoJSON extrusion
 let buildingsTileset = null;
+let buildingsDataSource = null;
+
 if (TWIN_CONFIG.assets.buildings3DTilesId) {
   buildingsTileset = await Cesium.Cesium3DTileset.fromIonAssetId(
     TWIN_CONFIG.assets.buildings3DTilesId
   );
   viewer.scene.primitives.add(buildingsTileset);
+} else {
+  buildingsDataSource = await loadExtrudedBuildingsGeoJson("./data/buildings.geojson");
 }
 
 // Populate controls from config
@@ -75,9 +153,13 @@ poiSelect.addEventListener("change", (e) => {
   }
 });
 
+// Toggle either the 3D Tileset or the GeoJSON DataSource
 document.getElementById("toggleBuildings").addEventListener("change", (e) => {
   if (buildingsTileset) {
     buildingsTileset.show = e.target.checked;
+  }
+  if (buildingsDataSource) {
+    buildingsDataSource.show = e.target.checked;
   }
 });
 
