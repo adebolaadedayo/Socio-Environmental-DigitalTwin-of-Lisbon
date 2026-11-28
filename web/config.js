@@ -16,8 +16,8 @@ export const TWIN_CONFIG = {
   scenarios: [
     { id: "baseline", label: "Baseline (Current)" },
     { id: "trees", label: "Street Trees Scenario" },
-    { id: "green_roofs", label: "Green Roofs Scenario" },
-    { id: "green_depaved", label: "Green Depaved Scenario" }
+    { id: "greendepaved", label: "Green Depaved Scenario" },
+    { id: "combined", label: "Combined Scenario" }
   ],
   pois: [
     { id: "poi_1", label: "Study POI 1", lon: -9.14, lat: 38.72, height: 120, heading: 30, pitch: -35 }
